@@ -620,6 +620,38 @@ async def async_setup_serial_coordinator(
     return coordinator
 
 
+async def async_reload_serial_coordinator(
+    hass: HomeAssistant,
+    device_id: str,
+) -> Optional[SerialDeviceCoordinator]:
+    """Rebuild a serial coordinator so stored config changes take effect.
+
+    A coordinator caches its SerialDevice -- commands, response patterns and
+    serial settings -- from the moment it is created, and every other path that
+    would build one is guarded by ``coordinator is None``. Without this, editing
+    a serial device or its commands has no effect until Home Assistant restarts.
+
+    Never raises: a failure to reconnect must not fail the write that triggered
+    it. Returns the new coordinator, or None if the device is gone or offline.
+    """
+    from .storage import get_storage
+
+    await async_remove_serial_coordinator(hass, device_id)
+
+    device = await get_storage(hass).async_get_serial_device(device_id)
+    if device is None:
+        _LOGGER.debug("No stored serial device %s to reload", device_id)
+        return None
+
+    try:
+        coordinator = await async_setup_serial_coordinator(hass, device)
+        _LOGGER.info("Reloaded serial coordinator for %s", device_id)
+        return coordinator
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Failed to reconnect serial device %s: %s", device_id, err)
+        return None
+
+
 async def async_remove_serial_coordinator(
     hass: HomeAssistant,
     device_id: str,

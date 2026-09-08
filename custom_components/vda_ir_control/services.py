@@ -29,6 +29,7 @@ from .serial_coordinator import (
     get_serial_coordinator,
     async_setup_serial_coordinator,
     async_remove_serial_coordinator,
+    async_reload_serial_coordinator,
     get_available_serial_ports,
 )
 
@@ -201,12 +202,18 @@ ADD_SERIAL_COMMAND_SCHEMA = vol.Schema({
     vol.Optional("is_query", default=False): bool,
     vol.Optional("response_pattern", default=""): str,
     vol.Optional("response_state_key", default=""): str,
+    vol.Optional("response_value_group", default=1): int,
+    vol.Optional("response_value_map", default={}): {str: str},
     vol.Optional("poll_interval", default=0.0): float,
 })
 
 DELETE_SERIAL_COMMAND_SCHEMA = vol.Schema({
     vol.Required("device_id"): str,
     vol.Required("command_id"): str,
+})
+
+RELOAD_SERIAL_DEVICE_SCHEMA = vol.Schema({
+    vol.Required("device_id"): str,
 })
 
 SEND_SERIAL_COMMAND_SCHEMA = vol.Schema({
@@ -1129,6 +1136,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             response_patterns.append(ResponsePattern(
                 pattern=call.data["response_pattern"],
                 state_key=call.data["response_state_key"],
+                value_group=call.data.get("response_value_group", 1),
+                value_map=call.data.get("response_value_map") or {},
             ))
 
         command = DeviceCommand(
@@ -1147,6 +1156,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         await storage.async_add_command_to_serial_device(device_id, command)
         _LOGGER.info("Added command %s to serial device %s", command.command_id, device_id)
 
+        # Rebuild the coordinator so the new command and its response patterns apply
+        await async_reload_serial_coordinator(hass, device_id)
+
         return {"success": True, "command_id": command.command_id}
 
     async def handle_delete_serial_command(call: ServiceCall) -> Dict[str, Any]:
@@ -1159,7 +1171,21 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if not success:
             raise ServiceValidationError(f"Command '{command_id}' not found in device '{device_id}'")
 
+        await async_reload_serial_coordinator(hass, device_id)
+
         return {"success": True}
+
+    async def handle_reload_serial_device(call: ServiceCall) -> Dict[str, Any]:
+        """Handle reload_serial_device service."""
+        device_id = call.data["device_id"]
+
+        coordinator = await async_reload_serial_coordinator(hass, device_id)
+
+        return {
+            "success": coordinator is not None,
+            "device_id": device_id,
+            "connected": coordinator.is_connected if coordinator else False,
+        }
 
     async def handle_send_serial_command(call: ServiceCall) -> Dict[str, Any]:
         """Handle send_serial_command service."""
@@ -1506,6 +1532,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, "delete_serial_command", handle_delete_serial_command,
         schema=DELETE_SERIAL_COMMAND_SCHEMA, supports_response=SupportsResponse.OPTIONAL
+    )
+    hass.services.async_register(
+        DOMAIN, "reload_serial_device", handle_reload_serial_device,
+        schema=RELOAD_SERIAL_DEVICE_SCHEMA, supports_response=SupportsResponse.OPTIONAL
     )
     hass.services.async_register(
         DOMAIN, "send_serial_command", handle_send_serial_command,

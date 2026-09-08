@@ -77,3 +77,18 @@ get_board_status:
       required: true
       selector:
         text:
+
+reload_serial_device:
+  name: Reload serial device
+  description: >-
+    Disconnect and rebuild a serial device's coordinator so changes to its
+    commands, response patterns or serial settings take effect without
+    restarting Home Assistant.
+  fields:
+    device_id:
+      name: Device ID
+      description: ID of the serial device to reload.
+      required: true
+      example: Bar Projector
+      selector:
+        text:

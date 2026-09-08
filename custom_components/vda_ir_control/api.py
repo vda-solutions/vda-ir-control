@@ -47,6 +47,7 @@ from .serial_coordinator import (
     get_serial_coordinator,
     async_setup_serial_coordinator,
     async_remove_serial_coordinator,
+    async_reload_serial_coordinator,
     get_available_serial_ports,
 )
 
@@ -1457,6 +1458,9 @@ class VDAIRSerialDeviceView(HomeAssistantView):
         await storage.async_save_serial_device(device)
         _LOGGER.info("Updated serial device: %s", device_id)
 
+        # Rebuild the coordinator so the new config is actually used
+        await async_reload_serial_coordinator(hass, device_id)
+
         return self.json({"success": True})
 
     async def delete(self, request, device_id):
@@ -1547,6 +1551,9 @@ class VDAIRSerialDeviceCommandsView(HomeAssistantView):
         await storage.async_add_command_to_serial_device(device_id, command)
         _LOGGER.info("Added command %s to serial device %s", command.command_id, device_id)
 
+        # Rebuild the coordinator so the new command and its response patterns apply
+        await async_reload_serial_coordinator(hass, device_id)
+
         return self.json({"success": True, "command_id": command.command_id})
 
 
@@ -1565,6 +1572,8 @@ class VDAIRSerialDeviceCommandView(HomeAssistantView):
         success = await storage.async_delete_command_from_serial_device(device_id, command_id)
         if not success:
             return self.json({"error": "Command not found"}, status_code=404)
+
+        await async_reload_serial_coordinator(hass, device_id)
 
         return self.json({"success": True})
 

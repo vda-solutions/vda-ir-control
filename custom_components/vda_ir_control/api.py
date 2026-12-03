@@ -724,7 +724,7 @@ class VDAIRCommunityProfilesView(HomeAssistantView):
         # Only fetch manifest if status is "available" or "all"
         available = []
         if status_filter in ("available", "all"):
-            manifest_result = await manager.async_fetch_manifest()
+            manifest_result = await manager.async_get_manifest_cached()
             available = manifest_result.get("available_profiles", [])
 
         if status_filter == "downloaded":
@@ -878,8 +878,8 @@ class VDAIRAvailableProfilesView(HomeAssistantView):
         manager = get_profile_manager(hass)
         await manager.async_load()
 
-        # Fetch the latest manifest
-        manifest_result = await manager.async_fetch_manifest()
+        # Cached manifest (explicit refresh: POST /sync_profiles)
+        manifest_result = await manager.async_get_manifest_cached()
 
         if not manifest_result["success"]:
             return self.json({
@@ -1161,7 +1161,7 @@ class VDAIRCommunitySerialProfilesView(HomeAssistantView):
             })
 
         # Fetch manifest for available profiles
-        manifest_result = await manager.async_fetch_manifest()
+        manifest_result = await manager.async_get_manifest_cached()
         available = manifest_result.get("available_profiles", [])
 
         # Mark which are downloaded

@@ -19,6 +19,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .ir_profiles import BUILTIN_PROFILES, get_profile_by_id as get_builtin_profile
+from .manifest_cache import ManifestCacheMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ GITHUB_API_BASE = "https://api.github.com/repos/vda-solutions/vda-ir-profiles"
 GITHUB_REPO_URL = "https://github.com/vda-solutions/vda-ir-profiles"
 
 
-class ProfileManager:
+class ProfileManager(ManifestCacheMixin):
     """Manages IR profiles from multiple sources with priority."""
 
     def __init__(self, hass: HomeAssistant):
@@ -49,6 +50,7 @@ class ProfileManager:
         self._community_profiles: Dict[str, Dict[str, Any]] = {}
         self._meta: Dict[str, Any] = {}
         self._loaded = False
+        self._init_manifest_cache()
 
     async def async_load(self) -> None:
         """Load cached community profiles from storage."""
@@ -120,6 +122,13 @@ class ProfileManager:
 
             _LOGGER.info("Fetching command counts for %d profiles", len(profiles_raw))
 
+            counts = await self._fetch_command_counts(
+                session,
+                GITHUB_RAW_BASE,
+                [i for i in profiles_raw if isinstance(i, str)],
+                "codes",
+            )
+
             for item in profiles_raw:
                 if isinstance(item, str):
                     # Simple format - just a path
@@ -131,18 +140,8 @@ class ProfileManager:
                     device_type = parts[0] if len(parts) > 0 else "unknown"
                     manufacturer = parts[1] if len(parts) > 1 else "Unknown"
 
-                    # Fetch actual command count from the profile file
-                    command_count = None
-                    try:
-                        profile_url = f"{GITHUB_RAW_BASE}/{item}"
-                        async with session.get(profile_url, timeout=5) as profile_resp:
-                            if profile_resp.status == 200:
-                                profile_data = await profile_resp.json(content_type=None)
-                                codes = profile_data.get("codes", {})
-                                command_count = len(codes)
-                                _LOGGER.debug("Profile %s has %d commands", profile_id, command_count)
-                    except Exception as err:
-                        _LOGGER.warning("Failed to fetch command count for %s: %s", profile_id, err)
+                    # Actual command count from the profile file (None if unavailable)
+                    command_count = counts.get(item)
 
                     available_profiles.append({
                         "profile_id": profile_id,
@@ -168,7 +167,10 @@ class ProfileManager:
             # Update metadata
             self._meta["manifest_last_fetch"] = datetime.now().isoformat()
             self._meta["manifest_version"] = manifest.get("version", "unknown")
+            self._meta["manifest_updated"] = manifest.get("updated", "unknown")
+            self._meta["manifest_profiles"] = available_profiles
             await self._meta_store.async_save(self._meta)
+            self._remember_manifest(result)
 
             _LOGGER.info("Fetched manifest with %d profiles", len(available_profiles))
 

@@ -20,6 +20,7 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .models import SerialDeviceProfile, DeviceCommand, ResponsePattern
 from .device_types import DeviceType, CommandFormat, LineEnding
+from .manifest_cache import ManifestCacheMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def get_builtin_serial_profile(profile_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-class SerialProfileManager:
+class SerialProfileManager(ManifestCacheMixin):
     """Manages serial device profiles from multiple sources with priority."""
 
     def __init__(self, hass: HomeAssistant):
@@ -163,6 +164,7 @@ class SerialProfileManager:
         self._user_profiles: Dict[str, Dict[str, Any]] = {}
         self._meta: Dict[str, Any] = {}
         self._loaded = False
+        self._init_manifest_cache()
 
     async def async_load(self) -> None:
         """Load cached community profiles from storage."""
@@ -223,6 +225,13 @@ class SerialProfileManager:
             profiles_raw = manifest.get("profiles", [])
             available_profiles = []
 
+            counts = await self._fetch_command_counts(
+                session,
+                GITHUB_RAW_BASE,
+                [i for i in profiles_raw if isinstance(i, str)],
+                "commands",
+            )
+
             for item in profiles_raw:
                 if isinstance(item, str):
                     # Simple format - just a path
@@ -231,17 +240,8 @@ class SerialProfileManager:
                     device_type = parts[0] if len(parts) > 0 else "unknown"
                     manufacturer = parts[1] if len(parts) > 1 else "Unknown"
 
-                    # Fetch command count
-                    command_count = None
-                    try:
-                        profile_url = f"{GITHUB_RAW_BASE}/{item}"
-                        async with session.get(profile_url, timeout=5) as profile_resp:
-                            if profile_resp.status == 200:
-                                profile_data = await profile_resp.json(content_type=None)
-                                commands = profile_data.get("commands", {})
-                                command_count = len(commands)
-                    except Exception as err:
-                        _LOGGER.warning("Failed to fetch command count for %s: %s", profile_id, err)
+                    # Command count (None if unavailable)
+                    command_count = counts.get(item)
 
                     available_profiles.append({
                         "profile_id": profile_id,
@@ -266,7 +266,10 @@ class SerialProfileManager:
             # Update metadata
             self._meta["manifest_last_fetch"] = datetime.now().isoformat()
             self._meta["manifest_version"] = manifest.get("version", "unknown")
+            self._meta["manifest_updated"] = manifest.get("updated", "unknown")
+            self._meta["manifest_profiles"] = available_profiles
             await self._meta_store.async_save(self._meta)
+            self._remember_manifest(result)
 
             _LOGGER.info("Fetched serial profiles manifest with %d profiles", len(available_profiles))
 

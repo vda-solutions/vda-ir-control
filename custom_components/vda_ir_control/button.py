@@ -14,6 +14,7 @@ from .const import DOMAIN
 from .storage import get_storage
 from .ir_profiles import get_profile_by_id as get_builtin_profile
 from .profile_manager import get_profile_manager
+from .services import async_resolve_ir_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -253,10 +254,17 @@ class VDAIRCommandButton(CoordinatorEntity, ButtonEntity):
             self._device.output_port,
         )
 
+        # Resolve exactly as the send_command service does (raw_codes, frequency)
+        code, protocol, raw_data, frequency = await async_resolve_ir_command(
+            self.hass, self._device, self._command
+        )
+
         success = await self.coordinator.send_ir_code(
             self._device.output_port,
-            self._code,
-            self._protocol,
+            code,
+            protocol,
+            raw_data,
+            frequency,
         )
 
         if not success:

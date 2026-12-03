@@ -242,6 +242,106 @@ SEND_HA_COMMAND_SCHEMA = vol.Schema({
 })
 
 
+async def async_resolve_ir_command(hass: HomeAssistant, device, command: str):
+    """Resolve a device command to (code, protocol, raw_data, frequency).
+
+    Shared by the send_command service and the button entities so both send
+    exactly the same thing (including raw_codes and frequency). Raises
+    ServiceValidationError if the profile or command cannot be found.
+    """
+    storage = get_storage(hass)
+
+    # Get IR code based on profile source (builtin, community, or user)
+    profile_id = device.device_profile_id
+    ir_code_data = None
+    protocol = None
+
+    if profile_id.startswith("builtin:"):
+        builtin_id = profile_id[8:]  # Remove "builtin:" prefix
+        builtin_profile = get_builtin_profile(builtin_id)
+
+        # If not in builtin, check community profiles (downloaded profiles appear as builtin)
+        if builtin_profile is None:
+            profile_manager = get_profile_manager(hass)
+            await profile_manager.async_load()
+            builtin_profile = profile_manager.get_community_profile(builtin_id)
+            if builtin_profile is None:
+                raise ServiceValidationError(f"Profile '{builtin_id}' not found in builtin or community profiles")
+
+        # Get IR code from built-in profile
+        # Check for raw_codes first (more reliable for some devices)
+        raw_codes = builtin_profile.get("raw_codes", {})
+        codes = builtin_profile.get("codes", {})
+
+        if command in raw_codes:
+            # Use raw timing data
+            ir_code_data = codes.get(command, "0")  # Hex code as fallback identifier
+            protocol = "raw"
+            raw_data = raw_codes[command]
+            frequency = builtin_profile.get("frequency", 38000)
+        elif command in codes:
+            ir_code_data = codes[command]
+            protocol = builtin_profile.get("protocol", "NEC")
+            raw_data = None
+            frequency = builtin_profile.get("frequency", 38000)
+        else:
+            raise ServiceValidationError(f"Command '{command}' not found in built-in profile")
+
+    elif profile_id.startswith("community:"):
+        community_id = profile_id[10:]  # Remove "community:" prefix
+        profile_manager = get_profile_manager(hass)
+        await profile_manager.async_load()
+        community_profile = profile_manager.get_community_profile(community_id)
+        if community_profile is None:
+            raise ServiceValidationError(f"Community profile '{community_id}' not found")
+
+        # Get IR code from community profile (same format as built-in)
+        # Check for raw_codes first (more reliable for some devices)
+        raw_codes = community_profile.get("raw_codes", {})
+        codes = community_profile.get("codes", {})
+
+        if command in raw_codes:
+            # Use raw timing data
+            ir_code_data = codes.get(command, "0")  # Hex code as fallback identifier
+            protocol = "raw"
+            raw_data = raw_codes[command]
+            frequency = community_profile.get("frequency", 38000)
+        elif command in codes:
+            ir_code_data = codes[command]
+            protocol = community_profile.get("protocol", "NEC")
+            raw_data = None
+            frequency = community_profile.get("frequency", 38000)
+        else:
+            raise ServiceValidationError(f"Command '{command}' not found in community profile")
+
+    else:
+        # Get user profile
+        profile = await storage.async_get_profile(profile_id)
+        if profile is None:
+            raise ServiceValidationError(f"Profile '{profile_id}' not found")
+
+        # Get IR code
+        ir_code = profile.get_code(command)
+        if ir_code is None:
+            raise ServiceValidationError(f"Command '{command}' not found in profile")
+
+        ir_code_data = ir_code.raw_code
+        protocol = ir_code.protocol
+        frequency = ir_code.frequency
+
+        # For raw protocol, convert string timing data to array
+        if protocol == "raw" and ir_code.raw_code:
+            try:
+                raw_data = [int(x) for x in ir_code.raw_code.split()]
+            except ValueError:
+                _LOGGER.error("Invalid raw code format for command %s", command)
+                raw_data = None
+        else:
+            raw_data = None
+
+    return ir_code_data, protocol, raw_data, frequency
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register service handlers."""
 
@@ -734,93 +834,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if device is None:
             raise ServiceValidationError(f"Device '{device_id}' not found")
 
-        # Get IR code based on profile source (builtin, community, or user)
-        profile_id = device.device_profile_id
-        ir_code_data = None
-        protocol = None
-
-        if profile_id.startswith("builtin:"):
-            builtin_id = profile_id[8:]  # Remove "builtin:" prefix
-            builtin_profile = get_builtin_profile(builtin_id)
-
-            # If not in builtin, check community profiles (downloaded profiles appear as builtin)
-            if builtin_profile is None:
-                profile_manager = get_profile_manager(hass)
-                await profile_manager.async_load()
-                builtin_profile = profile_manager.get_community_profile(builtin_id)
-                if builtin_profile is None:
-                    raise ServiceValidationError(f"Profile '{builtin_id}' not found in builtin or community profiles")
-
-            # Get IR code from built-in profile
-            # Check for raw_codes first (more reliable for some devices)
-            raw_codes = builtin_profile.get("raw_codes", {})
-            codes = builtin_profile.get("codes", {})
-
-            if command in raw_codes:
-                # Use raw timing data
-                ir_code_data = codes.get(command, "0")  # Hex code as fallback identifier
-                protocol = "raw"
-                raw_data = raw_codes[command]
-                frequency = builtin_profile.get("frequency", 38000)
-            elif command in codes:
-                ir_code_data = codes[command]
-                protocol = builtin_profile.get("protocol", "NEC")
-                raw_data = None
-                frequency = builtin_profile.get("frequency", 38000)
-            else:
-                raise ServiceValidationError(f"Command '{command}' not found in built-in profile")
-
-        elif profile_id.startswith("community:"):
-            community_id = profile_id[10:]  # Remove "community:" prefix
-            profile_manager = get_profile_manager(hass)
-            await profile_manager.async_load()
-            community_profile = profile_manager.get_community_profile(community_id)
-            if community_profile is None:
-                raise ServiceValidationError(f"Community profile '{community_id}' not found")
-
-            # Get IR code from community profile (same format as built-in)
-            # Check for raw_codes first (more reliable for some devices)
-            raw_codes = community_profile.get("raw_codes", {})
-            codes = community_profile.get("codes", {})
-
-            if command in raw_codes:
-                # Use raw timing data
-                ir_code_data = codes.get(command, "0")  # Hex code as fallback identifier
-                protocol = "raw"
-                raw_data = raw_codes[command]
-                frequency = community_profile.get("frequency", 38000)
-            elif command in codes:
-                ir_code_data = codes[command]
-                protocol = community_profile.get("protocol", "NEC")
-                raw_data = None
-                frequency = community_profile.get("frequency", 38000)
-            else:
-                raise ServiceValidationError(f"Command '{command}' not found in community profile")
-
-        else:
-            # Get user profile
-            profile = await storage.async_get_profile(profile_id)
-            if profile is None:
-                raise ServiceValidationError(f"Profile '{profile_id}' not found")
-
-            # Get IR code
-            ir_code = profile.get_code(command)
-            if ir_code is None:
-                raise ServiceValidationError(f"Command '{command}' not found in profile")
-
-            ir_code_data = ir_code.raw_code
-            protocol = ir_code.protocol
-            frequency = ir_code.frequency
-
-            # For raw protocol, convert string timing data to array
-            if protocol == "raw" and ir_code.raw_code:
-                try:
-                    raw_data = [int(x) for x in ir_code.raw_code.split()]
-                except ValueError:
-                    _LOGGER.error("Invalid raw code format for command %s", command)
-                    raw_data = None
-            else:
-                raw_data = None
+        ir_code_data, protocol, raw_data, frequency = await async_resolve_ir_command(
+            hass, device, command
+        )
 
         # Get coordinator and send
         coordinator = _get_board_coordinator(device.board_id)

@@ -22,6 +22,27 @@ from .models import (
 
 _LOGGER = logging.getLogger(__name__)
 
+def _import_serial_asyncio():
+    """Import the asyncio serial library, preferring pyserial-asyncio-fast.
+
+    Home Assistant moved from pyserial-asyncio to pyserial-asyncio-fast; both
+    expose the same ``open_serial_connection`` API. Raises ImportError if
+    neither is installed.
+    """
+    try:
+        import serial_asyncio_fast as serial_asyncio
+    except ImportError:
+        import serial_asyncio
+    return serial_asyncio
+
+
+def _import_list_ports():
+    """Import pyserial's ``serial.tools.list_ports`` (raises ImportError)."""
+    from serial.tools import list_ports
+
+    return list_ports
+
+
 # Line ending mappings
 LINE_ENDINGS = {
     LineEnding.NONE: b"",
@@ -118,7 +139,7 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     async def _connect_direct(self) -> bool:
         """Establish direct serial connection using pyserial-asyncio."""
         try:
-            import serial_asyncio
+            serial_asyncio = _import_serial_asyncio()
 
             _LOGGER.info(
                 "Opening serial port %s at %d baud",
@@ -151,7 +172,7 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 
         except ImportError:
             _LOGGER.error(
-                "pyserial-asyncio not installed. Install with: pip install pyserial-asyncio"
+                "pyserial-asyncio-fast not installed. Install with: pip install pyserial-asyncio-fast"
             )
             return False
         except Exception as err:
@@ -568,10 +589,10 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 async def get_available_serial_ports() -> List[Dict[str, Any]]:
     """Get list of available serial ports on the system."""
     try:
-        import serial.tools.list_ports
+        list_ports = _import_list_ports()
 
         ports = []
-        for port in serial.tools.list_ports.comports():
+        for port in list_ports.comports():
             ports.append({
                 "device": port.device,
                 "name": port.name,

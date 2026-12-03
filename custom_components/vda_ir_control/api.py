@@ -2622,7 +2622,8 @@ class VDAIRChannelLogoView(HomeAssistantView):
         logo_dir = os.path.join(os.path.dirname(__file__), 'static', 'logos')
         logo_path = os.path.join(logo_dir, logo_name)
 
-        if not os.path.isfile(logo_path):
+        hass = request.app["hass"]
+        if not await hass.async_add_executor_job(os.path.isfile, logo_path):
             return web.Response(status=404, text="Logo not found")
 
         return web.FileResponse(logo_path)
@@ -2642,16 +2643,21 @@ class VDAIRChannelLogosListView(HomeAssistantView):
         logo_dir = os.path.join(os.path.dirname(__file__), 'static', 'logos')
         logos = []
 
-        if os.path.isdir(logo_dir):
-            for f in os.listdir(logo_dir):
-                if f.endswith('.png') and f not in ('icon.png', 'icon_dark.png'):
-                    # Extract channel name from filename (remove -us.png suffix)
-                    name = f.replace('-us.png', '').replace('.png', '')
-                    logos.append({
-                        "name": name,
-                        "filename": f,
-                        "url": f"/api/vda_ir_control/logos/{f}",
-                    })
+        def _list_logo_files():
+            if os.path.isdir(logo_dir):
+                return os.listdir(logo_dir)
+            return []
+
+        hass = request.app["hass"]
+        for f in await hass.async_add_executor_job(_list_logo_files):
+            if f.endswith('.png') and f not in ('icon.png', 'icon_dark.png'):
+                # Extract channel name from filename (remove -us.png suffix)
+                name = f.replace('-us.png', '').replace('.png', '')
+                logos.append({
+                    "name": name,
+                    "filename": f,
+                    "url": f"/api/vda_ir_control/logos/{f}",
+                })
 
         return self.json({"logos": sorted(logos, key=lambda x: x['name'])})
 

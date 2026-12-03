@@ -659,7 +659,7 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 
 async def get_available_serial_ports() -> List[Dict[str, Any]]:
     """Get list of available serial ports on the system."""
-    try:
+    def _enumerate() -> List[Dict[str, Any]]:
         list_ports = _import_list_ports()
 
         ports = []
@@ -677,6 +677,9 @@ async def get_available_serial_ports() -> List[Dict[str, Any]]:
             })
         return ports
 
+    try:
+        # comports() does blocking glob/open on /dev and /sys: run off the loop
+        return await asyncio.get_running_loop().run_in_executor(None, _enumerate)
     except ImportError:
         _LOGGER.warning("pyserial not installed, cannot enumerate ports")
         return []

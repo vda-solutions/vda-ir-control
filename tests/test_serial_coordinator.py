@@ -182,3 +182,35 @@ async def test_poll_skips_sending_while_disconnected(monkeypatch):
     await asyncio.sleep(0.15)
     coord.async_send_command.assert_not_awaited()
     await coord.async_disconnect()
+
+
+# ---------- get_available_serial_ports ----------
+
+def test_get_available_serial_ports_runs_off_event_loop(monkeypatch):
+    import threading
+
+    seen = {}
+    port = types.SimpleNamespace(
+        device="/dev/ttyUSB0", name="ttyUSB0", description="USB Serial",
+        hwid="USB VID:PID=1:2", manufacturer="m", product="p",
+        serial_number="s", vid=1, pid=2,
+    )
+
+    def fake_comports():
+        seen["thread"] = threading.get_ident()
+        return [port]
+
+    monkeypatch.setattr(
+        sc, "_import_list_ports", lambda: types.SimpleNamespace(comports=fake_comports)
+    )
+
+    async def run():
+        return threading.get_ident(), await sc.get_available_serial_ports()
+
+    loop_thread, result = asyncio.run(run())
+    assert seen["thread"] != loop_thread
+    assert result == [{
+        "device": "/dev/ttyUSB0", "name": "ttyUSB0", "description": "USB Serial",
+        "hwid": "USB VID:PID=1:2", "manufacturer": "m", "product": "p",
+        "serial_number": "s", "vid": 1, "pid": 2,
+    }]

@@ -291,7 +291,9 @@ class VdaIrControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         from .coordinator import VDAIRDiscoveryCoordinator
 
-        return VDAIRDiscoveryCoordinator(self.hass)._get_local_subnet()
+        return await self.hass.async_add_executor_job(
+            VDAIRDiscoveryCoordinator(self.hass)._get_local_subnet
+        )
 
     async def _check_board(self, ip_address: str) -> dict[str, Any] | None:
         """Check if a device at IP is an IR board."""

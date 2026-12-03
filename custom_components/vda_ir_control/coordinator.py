@@ -210,7 +210,7 @@ class VDAIRDiscoveryCoordinator:
 
         # Auto-detect subnet if not provided
         if subnet is None:
-            subnet = self._get_local_subnet()
+            subnet = await self.hass.async_add_executor_job(self._get_local_subnet)
 
         _LOGGER.info("Scanning subnet: %s (will scan %s.1 through %s.254)", subnet, subnet, subnet)
 

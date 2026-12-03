@@ -23,16 +23,18 @@ from .models import (
 _LOGGER = logging.getLogger(__name__)
 
 def _import_serial_asyncio():
-    """Import the asyncio serial library, preferring pyserial-asyncio-fast.
+    """Import the asyncio serial library.
 
-    Home Assistant moved from pyserial-asyncio to pyserial-asyncio-fast; both
-    expose the same ``open_serial_connection`` API. Raises ImportError if
-    neither is installed.
+    Keeps using pyserial-asyncio where it is installed (the library this
+    integration has always run on) and falls back to pyserial-asyncio-fast,
+    which newer Home Assistant versions ship instead and which the manifest
+    declares. Both expose the same ``open_serial_connection`` API. Raises
+    ImportError if neither is installed.
     """
     try:
-        import serial_asyncio_fast as serial_asyncio
-    except ImportError:
         import serial_asyncio
+    except ImportError:
+        import serial_asyncio_fast as serial_asyncio
     return serial_asyncio
 
 

@@ -20,19 +20,19 @@ def _fake_module(name, **attrs):
     return mod
 
 
-def test_prefers_serial_asyncio_fast(monkeypatch):
+def test_prefers_existing_serial_asyncio(monkeypatch):
     fast = _fake_module("serial_asyncio_fast")
     old = _fake_module("serial_asyncio")
     monkeypatch.setitem(sys.modules, "serial_asyncio_fast", fast)
     monkeypatch.setitem(sys.modules, "serial_asyncio", old)
-    assert sc._import_serial_asyncio() is fast
-
-
-def test_falls_back_to_serial_asyncio(monkeypatch):
-    old = _fake_module("serial_asyncio")
-    monkeypatch.setitem(sys.modules, "serial_asyncio_fast", None)  # forces ImportError
-    monkeypatch.setitem(sys.modules, "serial_asyncio", old)
     assert sc._import_serial_asyncio() is old
+
+
+def test_falls_back_to_serial_asyncio_fast(monkeypatch):
+    fast = _fake_module("serial_asyncio_fast")
+    monkeypatch.setitem(sys.modules, "serial_asyncio", None)  # forces ImportError
+    monkeypatch.setitem(sys.modules, "serial_asyncio_fast", fast)
+    assert sc._import_serial_asyncio() is fast
 
 
 def test_import_error_when_neither_installed(monkeypatch):

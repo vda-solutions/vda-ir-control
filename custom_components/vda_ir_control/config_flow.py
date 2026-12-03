@@ -255,13 +255,9 @@ class VdaIrControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         boards = {}
         session = async_get_clientsession(self.hass)
 
-        # IPs to scan - prioritize 192.168.4.x (common for ESP32 AP/WiFi)
-        ips_to_scan = []
-
-        # Add common subnet ranges - 192.168.4.x first since ESP32s often use this
-        for subnet in ["192.168.4", "192.168.1", "192.168.0", "10.0.0"]:
-            for i in range(1, 255):
-                ips_to_scan.append(f"{subnet}.{i}")
+        # Scan the /24 that Home Assistant itself is on
+        subnet = await self._get_local_subnet()
+        ips_to_scan = [f"{subnet}.{i}" for i in range(1, 255)]
 
         # Limit concurrent connections
         semaphore = asyncio.Semaphore(50)
@@ -271,7 +267,7 @@ class VdaIrControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self._check_board(ip)
 
         # Run discovery with limited concurrency
-        tasks = [check_with_semaphore(ip) for ip in ips_to_scan[:300]]  # Limit total IPs
+        tasks = [check_with_semaphore(ip) for ip in ips_to_scan]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         for result in results:
@@ -281,6 +277,21 @@ class VdaIrControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER.info("Discovered board: %s at %s", mac, result.get("ip_address"))
 
         return boards
+
+    async def _get_local_subnet(self) -> str:
+        """Return the first three octets of Home Assistant's own IPv4 address."""
+        try:
+            from homeassistant.components.network import async_get_source_ip
+
+            source_ip = await async_get_source_ip(self.hass)
+            if source_ip and source_ip.count(".") == 3:
+                return ".".join(source_ip.split(".")[:3])
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Network helper failed to give a source IP: %s", err)
+
+        from .coordinator import VDAIRDiscoveryCoordinator
+
+        return VDAIRDiscoveryCoordinator(self.hass)._get_local_subnet()
 
     async def _check_board(self, ip_address: str) -> dict[str, Any] | None:
         """Check if a device at IP is an IR board."""

@@ -31,7 +31,7 @@ class VDAIRBoardCoordinator(DataUpdateCoordinator):
             hass,
             _LOGGER,
             name=f"VDA IR Board {board_id}",
-            update_interval=None,  # MQTT updates instead
+            update_interval=None,
         )
         self.board_id = board_id
         self.ip_address = ip_address
@@ -217,16 +217,8 @@ class VDAIRDiscoveryCoordinator:
         # Scan common IP addresses in the subnet
         tasks = []
 
-        # Add specific test IPs first (for development/testing)
-        test_ips = ["192.168.4.87", "127.0.0.1"]
-        for ip in test_ips:
-            tasks.append(self._check_board(ip))
-
-        # Scan a broader range to find all boards on the network
         for i in range(1, 255):
-            ip = f"{subnet}.{i}"
-            if ip not in test_ips:  # Don't duplicate
-                tasks.append(self._check_board(ip))
+            tasks.append(self._check_board(f"{subnet}.{i}"))
 
         _LOGGER.info("Created %d scan tasks, starting concurrent scan...", len(tasks))
         results = await asyncio.gather(*tasks, return_exceptions=True)

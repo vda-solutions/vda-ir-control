@@ -8,7 +8,7 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/vda-solutions/vda-ir-control/issues",
-  "requirements": ["pyserial>=3.5", "pyserial-asyncio-fast>=0.16"],
-  "version": "1.10.1",
+  "requirements": ["pyserial>=3.5", "pyserial-asyncio>=0.6", "pyserial-asyncio-fast>=0.16"],
+  "version": "1.10.2",
   "zeroconf": ["_http._tcp.local."]
 }

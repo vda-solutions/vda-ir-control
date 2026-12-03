@@ -45,9 +45,6 @@ def _import_list_ports():
     return list_ports
 
 
-# Minimum interval between polls of a single command (seconds)
-MIN_POLL_INTERVAL = 2.0
-
 # Line ending mappings
 LINE_ENDINGS = {
     LineEnding.NONE: b"",
@@ -88,7 +85,6 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         self._writer: Optional[asyncio.StreamWriter] = None
         self._listen_task: Optional[asyncio.Task] = None
         self._reconnect_task: Optional[asyncio.Task] = None
-        self._poll_task: Optional[asyncio.Task] = None
 
         # State change listeners (for entities)
         self._state_listeners: List[Callable[[str, Any], None]] = []
@@ -136,12 +132,9 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 
         try:
             if self._is_bridge_mode:
-                connected = await self._connect_bridge()
+                return await self._connect_bridge()
             else:
-                connected = await self._connect_direct()
-            if connected:
-                self._start_polling()
-            return connected
+                return await self._connect_direct()
         finally:
             self._connecting = False
 
@@ -244,15 +237,6 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     async def async_disconnect(self) -> None:
         """Disconnect from the device."""
         self._shutdown = True
-
-        # Cancel polling task
-        if self._poll_task and not self._poll_task.done():
-            self._poll_task.cancel()
-            try:
-                await self._poll_task
-            except asyncio.CancelledError:
-                pass
-        self._poll_task = None
 
         # Cancel listener task
         if self._listen_task and not self._listen_task.done():
@@ -591,69 +575,16 @@ class SerialDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
                     err,
                 )
 
-    def _pollable_commands(self) -> List[DeviceCommand]:
-        """Query commands that are configured for automatic polling."""
-        return [
-            cmd for cmd in self._device.get_query_commands()
-            if cmd.poll_interval and cmd.poll_interval > 0
-        ]
-
-    def _start_polling(self) -> None:
-        """Start the background poll task if any command asks for polling.
-
-        Completely inert (no task, no traffic) when no query command has
-        poll_interval > 0.
-        """
-        if self._poll_task and not self._poll_task.done():
-            return
-        if not self._pollable_commands():
-            return
-        self._poll_task = asyncio.create_task(self._poll_loop())
-
-    async def _poll_loop(self) -> None:
-        """Send each pollable query command at its own interval.
-
-        A single sequential task, so polls never overlap with each other.
-        Skips polling while disconnected (the reconnect logic owns that) and
-        never lets an error end the loop.
-        """
-        commands = self._pollable_commands()
-        intervals = {
-            cmd.command_id: max(MIN_POLL_INTERVAL, float(cmd.poll_interval))
-            for cmd in commands
-        }
-        loop = asyncio.get_running_loop()
-        now = loop.time()
-        next_due = {cmd.command_id: now + intervals[cmd.command_id] for cmd in commands}
-
-        _LOGGER.debug("Starting serial polling for %s", self._device.name)
-        try:
-            while not self._shutdown:
-                now = loop.time()
-                wait = min(next_due.values()) - now
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                    now = loop.time()
-
-                for cmd in commands:
-                    if next_due[cmd.command_id] > now:
-                        continue
-                    try:
-                        if self._connected:
-                            await self.async_send_command(cmd, wait_for_response=True)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as err:  # noqa: BLE001
-                        _LOGGER.warning("Error polling %s: %s", cmd.command_id, err)
-                    # Schedule from completion so a slow command cannot cause
-                    # back-to-back polls.
-                    next_due[cmd.command_id] = loop.time() + intervals[cmd.command_id]
-        except asyncio.CancelledError:
-            _LOGGER.debug("Serial polling cancelled for %s", self._device.name)
-            raise
-
     async def _async_update_data(self) -> DeviceState:
-        """Return current state (polling is driven by the background poll task)."""
+        """Fetch data from device (called by coordinator)."""
+        # If we have query commands with poll intervals, send them
+        for command in self._device.get_query_commands():
+            if command.poll_interval > 0:
+                try:
+                    await self.async_send_command(command, wait_for_response=True)
+                except Exception as err:
+                    _LOGGER.warning("Error polling %s: %s", command.command_id, err)
+
         return self._device_state
 
 

@@ -1,11 +1,13 @@
 """REST API endpoints for VDA IR Control."""
 
 import asyncio
+import functools
 import logging
 from aiohttp import web
 
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN
@@ -54,6 +56,24 @@ from .serial_coordinator import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def admin_required(handler):
+    """Require an admin user for a view handler (raises Unauthorized otherwise).
+
+    Applied to every mutating handler except the operator endpoints used by
+    the kiosk remote card (matrix route, group power, serial send, channel
+    presets PUT), which must stay available to non-admin users.
+    """
+
+    @functools.wraps(handler)
+    async def wrapper(self, request, *args, **kwargs):
+        user = request.get("hass_user")
+        if user is None or not user.is_admin:
+            raise Unauthorized()
+        return await handler(self, request, *args, **kwargs)
+
+    return wrapper
+
+
 class VDAIRBoardsView(HomeAssistantView):
     """API endpoint for boards."""
 
@@ -100,6 +120,7 @@ class VDAIRBoardView(HomeAssistantView):
     name = "api:vda_ir_control:board"
     requires_auth = True
 
+    @admin_required
     async def put(self, request, board_id):
         """Update a board's configuration (e.g., board_type)."""
         hass = request.app["hass"]
@@ -204,6 +225,7 @@ class VDAIRProfileView(HomeAssistantView):
             "available_commands": get_commands_for_device_type(profile.device_type),
         })
 
+    @admin_required
     async def delete(self, request, profile_id):
         """Delete a user profile."""
         hass = request.app["hass"]
@@ -339,6 +361,7 @@ class VDAIRDeviceChannelsView(HomeAssistantView):
             "channels": [ch.to_dict() for ch in device.channels],
         })
 
+    @admin_required
     async def put(self, request, device_id):
         """Update channel presets for a controlled device."""
         hass = request.app["hass"]
@@ -826,6 +849,7 @@ class VDAIRSyncProfilesView(HomeAssistantView):
     name = "api:vda_ir_control:sync_profiles"
     requires_auth = True
 
+    @admin_required
     async def post(self, request):
         """Fetch the manifest (list of available profiles) from GitHub.
 
@@ -914,6 +938,7 @@ class VDAIRDownloadProfileView(HomeAssistantView):
     name = "api:vda_ir_control:download_profile"
     requires_auth = True
 
+    @admin_required
     async def post(self, request, profile_id):
         """Download a specific profile from GitHub.
 
@@ -941,6 +966,7 @@ class VDAIRDeleteCommunityProfileView(HomeAssistantView):
     name = "api:vda_ir_control:delete_community_profile"
     requires_auth = True
 
+    @admin_required
     async def delete(self, request, profile_id):
         """Delete a downloaded community profile.
 
@@ -1189,6 +1215,7 @@ class VDAIRSyncSerialProfilesView(HomeAssistantView):
     name = "api:vda_ir_control:sync_serial_profiles"
     requires_auth = True
 
+    @admin_required
     async def post(self, request):
         """Fetch the manifest from GitHub."""
         hass = request.app["hass"]
@@ -1215,6 +1242,7 @@ class VDAIRDownloadSerialProfileView(HomeAssistantView):
     name = "api:vda_ir_control:download_serial_profile"
     requires_auth = True
 
+    @admin_required
     async def post(self, request, profile_id):
         """Download a specific profile from GitHub."""
         hass = request.app["hass"]
@@ -1233,6 +1261,7 @@ class VDAIRDeleteSerialProfileView(HomeAssistantView):
     name = "api:vda_ir_control:delete_serial_profile"
     requires_auth = True
 
+    @admin_required
     async def delete(self, request, profile_id):
         """Delete a downloaded serial profile."""
         hass = request.app["hass"]
@@ -1306,6 +1335,7 @@ class VDAIRSerialDevicesView(HomeAssistantView):
             "total": len(result),
         })
 
+    @admin_required
     async def post(self, request):
         """Create a new serial device."""
         hass = request.app["hass"]
@@ -1408,6 +1438,7 @@ class VDAIRSerialDeviceView(HomeAssistantView):
             "device_state": coordinator.device_state.to_dict() if coordinator else None,
         })
 
+    @admin_required
     async def put(self, request, device_id):
         """Update a serial device (matrix I/O assignments)."""
         hass = request.app["hass"]
@@ -1463,6 +1494,7 @@ class VDAIRSerialDeviceView(HomeAssistantView):
 
         return self.json({"success": True})
 
+    @admin_required
     async def delete(self, request, device_id):
         """Delete a serial device."""
         hass = request.app["hass"]
@@ -1505,6 +1537,7 @@ class VDAIRSerialDeviceCommandsView(HomeAssistantView):
             "total": len(device.commands),
         })
 
+    @admin_required
     async def post(self, request, device_id):
         """Add a command to a serial device."""
         hass = request.app["hass"]
@@ -1564,6 +1597,7 @@ class VDAIRSerialDeviceCommandView(HomeAssistantView):
     name = "api:vda_ir_control:serial_device_command"
     requires_auth = True
 
+    @admin_required
     async def delete(self, request, device_id, command_id):
         """Delete a command from a serial device."""
         hass = request.app["hass"]
@@ -1747,6 +1781,7 @@ class VDAIRDeviceGroupsView(HomeAssistantView):
             "total": len(result),
         })
 
+    @admin_required
     async def post(self, request):
         """Create a new device group."""
         hass = request.app["hass"]
@@ -1838,6 +1873,7 @@ class VDAIRDeviceGroupView(HomeAssistantView):
             "power_off_repeat": group.power_off_repeat,
         })
 
+    @admin_required
     async def put(self, request, group_id):
         """Update a device group."""
         hass = request.app["hass"]
@@ -1877,6 +1913,7 @@ class VDAIRDeviceGroupView(HomeAssistantView):
 
         return self.json({"success": True})
 
+    @admin_required
     async def delete(self, request, group_id):
         """Delete a device group."""
         hass = request.app["hass"]
@@ -2138,6 +2175,7 @@ class VDAIRGroupChannelsView(HomeAssistantView):
             "channels": [ch.to_dict() for ch in group.channels],
         })
 
+    @admin_required
     async def put(self, request, group_id):
         """Update channel presets for a device group."""
         hass = request.app["hass"]
@@ -2185,6 +2223,7 @@ class VDAIRHADevicesView(HomeAssistantView):
         devices = await storage.async_get_all_ha_devices()
         return self.json({"devices": [d.to_dict() for d in devices]})
 
+    @admin_required
     async def post(self, request):
         """Create a new HA device."""
         hass = request.app["hass"]
@@ -2249,6 +2288,7 @@ class VDAIRHADeviceView(HomeAssistantView):
         result["commands"] = device.get_commands()
         return self.json(result)
 
+    @admin_required
     async def put(self, request, device_id):
         """Update an HA device."""
         hass = request.app["hass"]
@@ -2282,6 +2322,7 @@ class VDAIRHADeviceView(HomeAssistantView):
 
         return self.json(device.to_dict())
 
+    @admin_required
     async def delete(self, request, device_id):
         """Delete an HA device."""
         hass = request.app["hass"]
@@ -2341,6 +2382,7 @@ class VDAIRHADeviceChannelsView(HomeAssistantView):
             "channels": [ch.to_dict() for ch in device.channels],
         })
 
+    @admin_required
     async def put(self, request, device_id):
         """Update channel presets for an HA device."""
         hass = request.app["hass"]
